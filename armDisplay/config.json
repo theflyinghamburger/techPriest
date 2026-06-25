@@ -15,12 +15,16 @@
     "noise_dots": 300
   },
   "ble": {
-    "targets": ["Plasma_Pistol", "LEDGoggles", "Servo_Skull", "TechPriest_Flamer"],
+    "targets": ["Plasma_Pistol", "LEDGoggles", "Servo_Skull", "TechPriest_Flamer", "TechPriest_Voice"],
     "service_uuid": "09d2abe8-30ec-4519-86ff-ba0cbaf79160",
     "char_uuid": "102d8bfe-dc7b-44d2-8cfe-0e09f2ee6107",
     "scan_timeout": 10,
     "reconnect_delay": 5,
     "max_reconnect_attempts": 3
+  },
+  "voice": {
+    "preset_labels": ["BYPASS", "SERVO", "TECHPRIEST", "OMNISSE"],
+    "volume_labels": ["MUTED", "VOL-2", "VOL-1", "VOL+1", "VOL+2"]
   },
   "display": {
     "width": 480,

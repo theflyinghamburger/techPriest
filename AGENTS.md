@@ -10,6 +10,7 @@ Firmware repo for a Tech Priest cosplay prop set. Each prop has its own microcon
 | LEDGoggles | `LEDGoggles/` | ESP32 DevKit V1 | PlatformIO | LED googles, spotlight, joystick, servo arm |
 | servoSkull | `servoSkull/` | ESP32 DevKit V1 | PlatformIO | OLED eye animation (SSD1306, I2C) |
 | flamer | `flamer/` | ESP32 DevKit V1 | PlatformIO | Smoke flamer, LEDs, BLE command + auto-shutoff |
+| voiceChanger | `voiceChanger/` | ESP32-C3 SuperMini | PlatformIO | Voice modulator (I2S mic/amp, BLE presets) |
 | armDisplay | `armDisplay/` | Raspberry Pi Zero 2 W | Python | Touchscreen display |
 
 Original Arduino IDE `.ino` files preserved in `legacy_code/`.

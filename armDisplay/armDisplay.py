@@ -36,12 +36,16 @@ DEFAULT_CONFIG = {
         "noise_dots": 300
     },
     "ble": {
-        "targets": ["Plasma_Pistol", "LEDGoggles", "Servo_Skull"],
+        "targets": ["Plasma_Pistol", "LEDGoggles", "Servo_Skull", "TechPriest_Flamer", "TechPriest_Voice"],
         "service_uuid": "09d2abe8-30ec-4519-86ff-ba0cbaf79160",
         "char_uuid": "102d8bfe-dc7b-44d2-8cfe-0e09f2ee6107",
         "scan_timeout": 10,
         "reconnect_delay": 5,
         "max_reconnect_attempts": 3
+    },
+    "voice": {
+        "preset_labels": ["BYPASS", "SERVO", "TECHPRIEST", "OMNISSE"],
+        "volume_labels": ["MUTED", "VOL-2", "VOL-1", "VOL+1", "VOL+2"]
     },
     "display": {
         "width": 480,
@@ -168,6 +172,23 @@ class BLE_Controller:
             logger.info(f"Sent {button_index} to {name}: {'OK' if r else 'FAIL'}")
         return results
 
+    async def send_to_device(self, name, data):
+        if name not in self.devices:
+            logger.warning(f"Device {name} not found")
+            return False
+        dev = self.devices[name]
+        if not dev.connected or not dev.client:
+            logger.warning(f"Device {name} not connected")
+            return False
+        try:
+            await dev.client.write_gatt_char(dev.char_uuid, data)
+            logger.info(f"Sent to {name}: OK")
+            return True
+        except Exception as e:
+            logger.error(f"Write failed for {name}: {e}")
+            dev.connected = False
+            return False
+
     async def reconnect_loop(self):
         self._running = True
         while self._running:
@@ -237,6 +258,7 @@ class CRT_GUI(tk.Tk):
         self.update_ble_status()
 
         self.create_buttons()
+        self.create_voice_buttons()
         self.apply_vignette()
         self.start_effects()
 
@@ -258,6 +280,44 @@ class CRT_GUI(tk.Tk):
             )
             self.canvas.create_window(button_x, button_y_start, anchor="center", window=button, width=button_width, height=button_height)
             self.buttons.append(button)
+
+    def create_voice_buttons(self):
+        voice = self.config.get("voice", DEFAULT_CONFIG.get("voice", {}))
+        colors = self.config.get("button_colors", DEFAULT_CONFIG["button_colors"])
+        preset_labels = voice.get("preset_labels", ["BYPASS", "SERVO", "TECHPRIEST", "OMNISSE"])
+        volume_labels = voice.get("volume_labels", ["MUTED", "VOL-2", "VOL-1", "VOL+1", "VOL+2"])
+
+        preset_y = int(self.height * 0.55)
+        vol_y = int(self.height * 0.72)
+        button_height = int(self.height * 0.18)
+        button_width = self.width // 9
+
+        self.voice_preset_buttons = []
+        for i in range(len(preset_labels)):
+            bx = ((i + 1) * (3 * self.width // 28)) + (i * button_width)
+            button = tk.Button(
+                self, text=preset_labels[i], command=lambda i=i: self.voice_preset_action(i),
+                bg=colors.get("bg", "black"), fg="#ff8c00",
+                activebackground="#ff8c00", activeforeground="black",
+                font=(colors.get("font", "Terminal"), colors.get("font_size", 9) - 1, "bold")
+            )
+            self.canvas.create_window(bx, preset_y, anchor="center", window=button, width=button_width, height=button_height)
+            self.voice_preset_buttons.append(button)
+
+        self.voice_volume_buttons = []
+        for i in range(len(volume_labels)):
+            bx = ((i + 1) * (3 * self.width // 32)) + (i * (button_width - 5))
+            button = tk.Button(
+                self, text=volume_labels[i], command=lambda i=i: self.voice_volume_action(i),
+                bg=colors.get("bg", "black"), fg="#00bfff",
+                activebackground="#00bfff", activeforeground="black",
+                font=(colors.get("font", "Terminal"), colors.get("font_size", 9) - 1, "bold")
+            )
+            self.canvas.create_window(bx, vol_y, anchor="center", window=button, width=button_width - 5, height=button_height)
+            self.voice_volume_buttons.append(button)
+
+        self.voice_gain = 15
+        self.voice_preset = 0
 
     def start_effects(self):
         effects = self.config.get("effects", DEFAULT_CONFIG["effects"])
@@ -297,6 +357,33 @@ class CRT_GUI(tk.Tk):
         logger.info(f"Button {labels[button_id]} clicked")
         asyncio.run_coroutine_threadsafe(
             self.ble.send_to_all(button_id),
+            self.ble.loop
+        )
+
+    def voice_preset_action(self, preset_id):
+        self.voice_preset = preset_id
+        control_byte = (preset_id << 4) | self.voice_gain
+        logger.info(f"Voice preset {preset_id}, gain {self.voice_gain} → 0x{control_byte:02X}")
+        asyncio.run_coroutine_threadsafe(
+            self.ble.send_to_device("TechPriest_Voice", bytes([control_byte])),
+            self.ble.loop
+        )
+
+    def voice_volume_action(self, vol_id):
+        if vol_id == 0:
+            self.voice_gain = 0
+        elif vol_id == 1:
+            self.voice_gain = max(0, self.voice_gain - 2)
+        elif vol_id == 2:
+            self.voice_gain = max(0, self.voice_gain - 1)
+        elif vol_id == 3:
+            self.voice_gain = min(15, self.voice_gain + 1)
+        elif vol_id == 4:
+            self.voice_gain = min(15, self.voice_gain + 2)
+        control_byte = (self.voice_preset << 4) | self.voice_gain
+        logger.info(f"Voice volume {vol_id}, gain {self.voice_gain} → 0x{control_byte:02X}")
+        asyncio.run_coroutine_threadsafe(
+            self.ble.send_to_device("TechPriest_Voice", bytes([control_byte])),
             self.ble.loop
         )
 

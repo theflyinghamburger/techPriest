@@ -3,3 +3,14 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Build artifacts (if generated outside .pio)
+*.bin
+*.hex
+*.elf
+*.dSYM/
