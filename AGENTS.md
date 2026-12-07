@@ -11,6 +11,7 @@ Firmware repo for a Tech Priest cosplay prop set. Each prop has its own microcon
 | servoSkull | `servoSkull/` | ESP32 DevKit V1 | PlatformIO | OLED eye animation (SSD1306, I2C) |
 | flamer | `flamer/` | ESP32 DevKit V1 | PlatformIO | Smoke flamer, LEDs, BLE command + auto-shutoff |
 | armDisplay | `armDisplay/` | Raspberry Pi Zero 2 W | Python | Touchscreen display |
+| skitariiVisor | `skitariiVisor/` | ESP32 (any variant) | Arduino CLI | Skitarii visor: 1 large + 3 small NeoPixel rings, breathing strip, spinning-wheel animations |
 
 Original Arduino IDE `.ino` files preserved in `legacy_code/`.
 
@@ -87,6 +88,7 @@ Five states driven by `gState`:
 - `adafruit/Adafruit GFX Library@^1.11.9` — servoSkull
 - `Pillow` — armDisplay
 - `bleak` — armDisplay BLE client
+- `Adafruit NeoPixel` — skitariiVisor (Arduino library: `arduino-cli lib install "Adafruit NeoPixel"`)
 
 ## Gotchas
 
@@ -102,3 +104,13 @@ Five states driven by `gState`:
 - **Single update loop**: `main_update()` replaces four independent `after()` timers (~60fps)
 - **BLE**: multi-prop discovery (Plasma_Pistol, LEDGoggles, Servo_Skull, TechPriest_Flamer), auto-reconnect with configurable attempts
 - **Run**: `python3 armDisplay/armDisplay.py`
+
+## skitariiVisor
+- **Layout**: `skitariiVisor/skitariiVisor.ino` plus `skitariiVisor/sim/` (host render harness). The sketch file is named to match its folder, as Arduino tooling requires
+- **Build**: Arduino CLI, not PlatformIO. `arduino-cli compile --fqbn esp32:esp32:esp32 --warnings all skitariiVisor` run from the repo root
+- **Hardware**: one 16-px large ring and three 8-px small rings chained large → top → middle → bottom on GPIO4, plus an 8-px breathing strip on GPIO5
+- **Animations**: `STYLE_WHEEL` (spinning wheel), `STYLE_COMET`, `STYLE_CHASE`, `STYLE_LENS`, `STYLE_BREATH`, chosen per channel in the `kChannels[]` table
+- **Geometry is declarative**: spin direction, hue, group count (`spokes`) and group width (`width`) are fields on each `kChannels[]` row, never code inside a frame function
+- **Preview without hardware**: `skitariiVisor/sim/render.sh` compiles the real sketch against stub Arduino/NeoPixel headers, drives a fake `millis()` and writes `visor_preview.mp4` plus an annotated still. Needs g++, ffmpeg and Pillow; the binary and both artifacts are gitignored
+- **Gotcha**: the mirror in LEDGoggles' `spinningWheelsLED` (writing each pixel at both `z` and `N-1-z`) does not survive ring geometry. A ring has no centre to mirror about, and ported literally onto an 8-px ring three of the eight steps render fully dark. `frameWheel()` drops the mirror and tiles the comb around the closed loop instead
+- **Gotcha**: a wheel comb tears where it wraps if `spokes` does not divide the ring count, and merges into a solid ring if `width` reaches the slot length. `setup()` warns on both at boot

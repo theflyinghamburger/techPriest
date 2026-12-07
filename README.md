@@ -10,6 +10,7 @@ Firmware repo for a Tech Priest cosplay prop set. Each prop has its own microcon
 | LEDGoggles | `LEDGoggles/` | ESP32 DevKit V1 | PlatformIO | LED googles, spotlight, joystick, servo arm |
 | servoSkull | `servoSkull/` | ESP32 DevKit V1 | PlatformIO | OLED eye animation (SSD1306, I2C) |
 | armDisplay | `armDisplay/` | Raspberry Pi Zero 2 W | Python | Touchscreen display |
+| skitariiVisor | `skitariiVisor/` | ESP32 (any variant) | Arduino CLI | Skitarii visor: 1 large + 3 small NeoPixel rings, breathing strip, spinning-wheel animations |
 
 Original Arduino IDE `.ino` files preserved in `legacy_code/`.
 
@@ -57,6 +58,7 @@ Four LED patterns driven by `gCurrentPatternNumber`:
 - `adafruit/Adafruit SSD1306@^2.5.14` — servoSkull
 - `adafruit/Adafruit GFX Library@^1.11.9` — servoSkull
 - `Pillow` — armDisplay
+- `Adafruit NeoPixel` — skitariiVisor (Arduino library: `arduino-cli lib install "Adafruit NeoPixel"`)
 
 ## Gotchas
 
