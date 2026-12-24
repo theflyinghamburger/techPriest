@@ -15,13 +15,17 @@
 
 use std::fs::File;
 use std::fs::OpenOptions;
+use std::io::Read;
 use std::os::unix::io::{AsFd, BorrowedFd};
-use std::time::Duration;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use drm::buffer::DrmFourcc;
 use drm::control::{connector, crtc, ClipRect, Device as ControlDevice};
 
 use fontdue::{Font, FontSettings};
+use rumqttc::{AsyncClient, MqttOptions, QoS};
 
 /// Bundled monospace font (LiberationMono-Bold) so the kiosk is self-contained.
 const FONT_BYTES: &[u8] = include_bytes!("../../assets/LiberationMono-Bold.ttf");
@@ -371,6 +375,152 @@ fn scanline_clips(p: usize, p_prev: Option<usize>, w: usize, h: usize, spread: u
     clips
 }
 
+/// Spawn the touchscreen reader thread: opens the ADS7846 evdev node, decodes
+/// EV_ABS/EV_KEY/EV_SYN events, scales the raw 12-bit ADC coordinates (0..=4095)
+/// to panel pixels, hit-tests the four button rects, debounces (200 ms), and
+/// reports the button index (0..=3) on the channel. Press is detected on
+/// SYN_REPORT once BTN_TOUCH is latched, so coordinates are fresh — BTN_TOUCH can
+/// fire before the ABS values within the same frame.
+fn spawn_touch_input(
+    rects: Vec<(usize, usize, usize, usize)>,
+    w: usize,
+    h: usize,
+    tx: mpsc::Sender<usize>,
+) {
+    thread::spawn(move || {
+        let mut f = match OpenOptions::new().read(true).open("/dev/input/event0") {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("touch: cannot open /dev/input/event0: {} (touch disabled)", e);
+                return;
+            }
+        };
+        let mut x: i32 = -1;
+        let mut y: i32 = -1;
+        let mut touching = false;
+        let mut last_fire: Option<Instant> = None;
+        let mut buf = [0u8; 256];
+        // ADS7846 raw ADC range (absinfo): 0..=4095 on both axes.
+        const ADC_MAX: f32 = 4095.0;
+        eprintln!("touch: listening on /dev/input/event0 (ADC 0..4095 -> {}x{})", w, h);
+        loop {
+            let n = match f.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(_) => break,
+            };
+            // Each evdev event is 16 bytes on armv7: timeval(8) type(2) code(2) value(4).
+            let mut i = 0usize;
+            while i + 16 <= n {
+                let ev_type = u16::from_le_bytes([buf[i + 8], buf[i + 9]]);
+                let code = u16::from_le_bytes([buf[i + 10], buf[i + 11]]);
+                let value = i32::from_le_bytes([buf[i + 12], buf[i + 13], buf[i + 14], buf[i + 15]]);
+                i += 16;
+                match (ev_type, code) {
+                    (3, 0) => x = value,                 // EV_ABS / ABS_X
+                    (3, 1) => y = value,                 // EV_ABS / ABS_Y
+                    (1, 330) => touching = value == 1,   // EV_KEY / BTN_TOUCH latch
+                    (0, 0) => {                          // EV_SYN / SYN_REPORT: frame done
+                        if !touching || x < 0 || y < 0 {
+                            continue;
+                        }
+                        // Scale raw ADC -> panel pixels. The touchscreen axes are
+                        // swapped relative to the panel (verified on-target with all
+                        // four buttons): panel X comes from raw Y (direct), panel Y
+                        // comes from raw X (inverted).
+                        let sx = (y as f32 * w as f32 / ADC_MAX).round();
+                        let sy = ((ADC_MAX - x as f32) * h as f32 / ADC_MAX).round();
+                        let sx = sx.clamp(0.0, w as f32 - 1.0) as usize;
+                        let sy = sy.clamp(0.0, h as f32 - 1.0) as usize;
+                        if let Some(idx) = hit_test(&rects, sx as i32, sy as i32) {
+                            let now = Instant::now();
+                            let ok = match last_fire {
+                                Some(t) => now.duration_since(t).as_millis() >= 200,
+                                None => true,
+                            };
+                            if ok {
+                                last_fire = Some(now);
+                                eprintln!("touch: button {} at pixel ({},{})", idx, sx, sy);
+                                let _ = tx.send(idx);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    });
+}
+
+/// Which button rect (if any) contains (x, y). Coordinates are screen pixels.
+fn hit_test(rects: &[(usize, usize, usize, usize)], x: i32, y: i32) -> Option<usize> {
+    if x < 0 || y < 0 {
+        return None;
+    }
+    let (ux, uy) = (x as usize, y as usize);
+    rects.iter().position(|&(x0, y0, x1, y1)| ux >= x0 && ux < x1 && uy >= y0 && uy < y1)
+}
+
+/// Map a pressed button index to its MQTT serial code (A/B/C/D) and hand it to
+/// the publisher thread, which publishes it to the broker topic.
+fn fire_button(idx: usize, code_tx: &mpsc::Sender<String>) {
+    let code = (b'A' + idx as u8) as char;
+    eprintln!("button {} pressed -> MQTT code {}", idx, code);
+    let _ = code_tx.send(code.to_string());
+}
+
+/// Spawn the MQTT publisher thread: a dedicated thread runs a tokio runtime +
+/// a rumqttc client to the local broker. Button codes arrive on `rx` and are
+/// published to `topic`. The event loop is pumped continuously so the link stays
+/// up and reconnects on error.
+fn spawn_mqtt_publisher(
+    broker: &str,
+    port: u16,
+    client_id: &str,
+    topic: &str,
+    rx: mpsc::Receiver<String>,
+) {
+    // Own the strings so the thread closure is 'static (the thread may outlive the caller).
+    let broker = broker.to_string();
+    let client_id = client_id.to_string();
+    let topic = topic.to_string();
+    thread::spawn(move || {
+        let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            Ok(rt) => rt,
+            Err(e) => {
+                eprintln!("mqtt: runtime build failed: {}", e);
+                return;
+            }
+        };
+        rt.block_on(async move {
+            eprintln!("mqtt: connecting to {}:{} -> topic {}", broker, port, topic);
+            let mut opts = MqttOptions::new(client_id, broker, port);
+            opts.set_keep_alive(Duration::from_secs(30));
+            let (client, mut eventloop) = AsyncClient::new(opts, 10);
+            loop {
+                // Pump the event loop: drives connect/reconnect + inbound events.
+                if let Err(e) = eventloop.poll().await {
+                    eprintln!("mqtt: link error: {}", e);
+                    tokio::time::sleep(Duration::from_millis(1000)).await;
+                    continue;
+                }
+                // Drain queued button codes and publish each to the topic.
+                while let Ok(code) = rx.try_recv() {
+                    let payload = code.clone().into_bytes();
+                    match client
+                        .publish(topic.as_str(), QoS::AtLeastOnce, false, payload)
+                        .await
+                    {
+                        Ok(_) => eprintln!("mqtt: published code {}", code),
+                        Err(e) => eprintln!("mqtt: publish failed: {}", e),
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+    });
+}
+
 fn main() {
     // ---- config (essentials; full integration comes with the kiosk proper) ----
     let cfg_text = std::fs::read_to_string("config.json").unwrap_or_default();
@@ -386,6 +536,7 @@ fn main() {
         .unwrap_or(30) as u64;
     let bg_color = parse_color(cfg["button_colors"]["bg"].as_str().unwrap_or("black"));
     let fg_color = parse_color(cfg["button_colors"]["fg"].as_str().unwrap_or("lime"));
+    let active_bg = parse_color(cfg["button_colors"]["active_bg"].as_str().unwrap_or("green"));
 
     // ---- DRM modeset ----
     let card = Card::open("/dev/dri/card0");
@@ -492,13 +643,69 @@ fn main() {
         .expect("dirty_framebuffer(base) failed");
     eprintln!("base composed + pushed (background + buttons + vignette)");
 
+    // ---- touch input: button presses arrive on this channel ----
+    let (tx, rx) = mpsc::channel::<usize>();
+    spawn_touch_input(button_rects.clone(), w, h, tx);
+
+    // ---- MQTT publisher: button codes go out to the local broker (Mosquitto
+    //      on this Pi). Broker/topic are tunables; props subscribe per their id. ----
+    let (code_tx, code_rx) = mpsc::channel::<String>();
+    spawn_mqtt_publisher("127.0.0.1", 1883, "arm-display", "techpriest/cmd", code_rx);
+
     // ---- continuous-roll scanline: smooth partial pushes, seamless wrap ----
     let tick = Duration::from_millis(scanline_interval);
     let glow_spread = 4usize; // rows of glow above/below the band
     let mut p = 0usize;
     let mut p_prev: Option<usize> = None;
+    let mut flash: Option<(usize, Instant)> = None; // (button idx, revert instant)
 
     loop {
+        // React to any touch button presses (non-blocking): fire the MQTT code and
+        // flash the button green (pressed state), reverting it after ~250 ms.
+        while let Ok(idx) = rx.try_recv() {
+            fire_button(idx, &code_tx);
+            if idx < button_rects.len() {
+                let cx = (idx + 1) * step + idx * button_w;
+                draw_button(
+                    bytes,
+                    pitch,
+                    w,
+                    h,
+                    cx,
+                    button_y,
+                    button_w,
+                    button_h,
+                    active_bg,
+                    active_bg,
+                );
+                let (x0, y0, x1, y1) = button_rects[idx];
+                card
+                    .dirty_framebuffer(
+                        fb,
+                        &[ClipRect::new(x0 as u16, y0 as u16, x1 as u16, y1 as u16)],
+                    )
+                    .expect("dirty_framebuffer(flash) failed");
+                flash = Some((idx, Instant::now() + Duration::from_millis(250)));
+            }
+        }
+        // Revert the press-flash when it expires: restore the button from the base.
+        if let Some((idx, until)) = flash {
+            if Instant::now() >= until {
+                let (x0, y0, x1, y1) = button_rects[idx];
+                for y in y0..y1 {
+                    let row = y * pitch;
+                    bytes[row + x0 * 4..row + x1 * 4]
+                        .copy_from_slice(&base[row + x0 * 4..row + x1 * 4]);
+                }
+                card
+                    .dirty_framebuffer(
+                        fb,
+                        &[ClipRect::new(x0 as u16, y0 as u16, x1 as u16, y1 as u16)],
+                    )
+                    .expect("dirty_framebuffer(unflash) failed");
+                flash = None;
+            }
+        }
         // Revert the previous affected region (band + glow) back to the base.
         if let Some(pp) = p_prev {
             let count = 5 + 2 * glow_spread;
