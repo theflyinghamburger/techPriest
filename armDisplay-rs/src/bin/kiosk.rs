@@ -650,7 +650,7 @@ fn main() {
     // ---- MQTT publisher: button codes go out to the local broker (Mosquitto
     //      on this Pi). Broker/topic are tunables; props subscribe per their id. ----
     let (code_tx, code_rx) = mpsc::channel::<String>();
-    spawn_mqtt_publisher("127.0.0.1", 1883, "arm-display", "techpriest/cmd", code_rx);
+    spawn_mqtt_publisher("127.0.0.1", 1883, "arm-display", "props", code_rx);
 
     // ---- continuous-roll scanline: smooth partial pushes, seamless wrap ----
     let tick = Duration::from_millis(scanline_interval);
