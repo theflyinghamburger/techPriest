@@ -12,6 +12,9 @@
 #include <iostream>
 #include <string>
 
+// Arduino core typedef — the sketch's MQTT callback signature uses `byte`.
+typedef uint8_t byte;
+
 #define F(x) x
 #define PI 3.141592653589793238462643383279
 #define TWO_PI 6.283185307179586476925286766559
