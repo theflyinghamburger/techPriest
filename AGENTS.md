@@ -10,10 +10,18 @@ Firmware repo for a Tech Priest cosplay prop set. Each prop has its own microcon
 | LEDGoggles | `LEDGoggles/` | ESP32 DevKit V1 | PlatformIO | LED googles, spotlight, joystick, servo arm |
 | servoSkull | `servoSkull/` | ESP32 DevKit V1 | PlatformIO | OLED eye animation (SSD1306, I2C) |
 | flamer | `flamer/` | ESP32 DevKit V1 | PlatformIO | Smoke flamer, LEDs, BLE command + auto-shutoff |
-| armDisplay | `armDisplay/` | Raspberry Pi Zero 2 W | Python | Touchscreen display |
-| skitariiVisor | `skitariiVisor/` | ESP32 (any variant) | Arduino CLI | Skitarii visor: 1 large + 3 small NeoPixel rings, breathing strip, spinning-wheel animations |
+| armDisplay | `armDisplay/` | Raspberry Pi Zero 2 W | Python | Touchscreen display (legacy Python) |
+| armDisplay-rs | `armDisplay-rs/` | Raspberry Pi Zero 2 W | Rust / cargo | Touchscreen kiosk rewrite — DRM/KMS display, touch, publishes button codes to `props` |
+| skitariiVisor | `skitariiVisor/` | ESP32 (any variant) | Arduino CLI | Skitarii visor: 1 large + 3 small NeoPixel rings, breathing strip, spinning-wheel animations, MQTT colour modes |
 
 Original Arduino IDE `.ino` files preserved in `legacy_code/`.
+
+## MQTT topic scheme
+
+Props reach the broker (mosquitto on the Pi) over a two-tier topic tree:
+
+- `props` — broadcast. Every prop subscribes; the armDisplay kiosk publishes the button codes `A`/`B`/`C`/`D` here.
+- `prop/<name>` — per-prop. A prop's own topic for messages meant only for it, e.g. `prop/visor`.
 
 ## Quick commands
 
@@ -114,3 +122,7 @@ Five states driven by `gState`:
 - **Preview without hardware**: `skitariiVisor/sim/render.sh` compiles the real sketch against stub Arduino/NeoPixel headers, drives a fake `millis()` and writes `visor_preview.mp4` plus an annotated still. Needs g++, ffmpeg and Pillow; the binary and both artifacts are gitignored
 - **Gotcha**: the mirror in LEDGoggles' `spinningWheelsLED` (writing each pixel at both `z` and `N-1-z`) does not survive ring geometry. A ring has no centre to mirror about, and ported literally onto an 8-px ring three of the eight steps render fully dark. `frameWheel()` drops the mirror and tiles the comb around the closed loop instead
 - **Gotcha**: a wheel comb tears where it wraps if `spokes` does not divide the ring count, and merges into a solid ring if `width` reaches the slot length. `setup()` warns on both at boot
+- **MQTT control**: joins the `Noosphere_512` hotspot (credentials hardcoded in the sketch), subscribes to `props` + `prop/visor` on the broker at `192.168.50.1:1883`, auto-reconnecting every 5 s. Boot mode is PROTECTOR and runs regardless of link state; the kiosk's `A`/`B`/`C`/`D` on `props` switch colour modes — animations unchanged, only palettes shift, with the middle small ring as the accent
+- **Colour modes**: CONQUEROR (all red / middle blue), PROTECTOR (all blue / middle red), AEGIS (all green / middle light-blue), CLEANSE (all purple / middle red) — one `switch` case per mode in `applyMode()`
+- **Palettes**: five entries in `kPalettes[]` — blue, red, green, light-blue, purple
+- **Render stubs**: `sim/stubs/` carries `WiFi.h` + `PubSubClient.h` stand-ins (plus a `byte` typedef in `Arduino.h`) so the preview harness compiles against the MQTT-enabled sketch
