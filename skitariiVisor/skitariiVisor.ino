@@ -28,7 +28,10 @@
  */
 
 #include <Adafruit_NeoPixel.h>
+#include <WiFi.h>
+#include <PubSubClient.h>
 #include <math.h>
+#include <string.h>
 
 // =====================================================================
 //  CONFIGURATION — the only block you should need to edit
@@ -65,6 +68,18 @@ constexpr uint8_t RED_BASE = 10;
 constexpr uint8_t RED_MID  = 90;
 constexpr uint8_t RED_HOT  = 235;
 
+constexpr uint8_t GREEN_BASE  = 10;
+constexpr uint8_t GREEN_MID   = 90;
+constexpr uint8_t GREEN_HOT   = 235;
+
+constexpr uint8_t LBLUE_BASE  = 10;
+constexpr uint8_t LBLUE_MID   = 90;
+constexpr uint8_t LBLUE_HOT   = 235;
+
+constexpr uint8_t PURPLE_BASE = 10;
+constexpr uint8_t PURPLE_MID  = 90;
+constexpr uint8_t PURPLE_HOT  = 235;
+
 // Comet section length: how many LEDs either side of a head stay lit. The lit
 // block is 2*reach+1 LEDs wide. 0 = a single hot LED.
 constexpr uint8_t LARGE_COMET_REACH = 3;   // large ring: 7 LEDs lit per head
@@ -89,6 +104,17 @@ constexpr uint32_t GLOW_PERIOD_MS   = 5200;  // slow swell under everything
 constexpr uint32_t LENS_SCAN_MS     = 1600;  // one orbit of the targeting-lens beam
 constexpr uint32_t LENS_LOCK_MS     = 2400;  // lock-on flash of the whole lens
 
+// --- Network (hardcoded — props join the hotspot, broker rides the Pi) --
+constexpr const char *WIFI_SSID   = "Noosphere_512";
+constexpr const char *WIFI_PASS   = "Mechanicus@Nov";
+constexpr const char *MQTT_HOST   = "192.168.50.1";  // Pi uap0 — the hotspot gateway
+constexpr uint16_t    MQTT_PORT   = 1883;
+constexpr const char *MQTT_CLIENT = "skitarii-visor";
+constexpr const char *TOPIC_PROPS = "props";         // broadcast: kiosk A/B/C/D
+constexpr const char *TOPIC_VISOR = "prop/visor";    // visor-specific messages
+constexpr uint32_t WIFI_RETRY_MS  = 5000;  // ms between WiFi join attempts
+constexpr uint32_t MQTT_RETRY_MS  = 5000;  // ms between broker connect attempts
+
 // =====================================================================
 //  PALETTES
 // =====================================================================
@@ -99,11 +125,16 @@ struct Palette {
   uint8_t r, g, b;          // hue those intensities are written to
 };
 
-enum PaletteId : uint8_t { PAL_BLUE = 0, PAL_RED = 1, PAL_COUNT = 2 };
+enum PaletteId : uint8_t {
+  PAL_BLUE = 0, PAL_RED = 1, PAL_GREEN = 2, PAL_LBLUE = 3, PAL_PURPLE = 4, PAL_COUNT = 5
+};
 
 constexpr Palette kPalettes[PAL_COUNT] = {
-  { "blue", BLUE_BASE, BLUE_MID, BLUE_HOT,   0,   0, 255 },
-  { "red",  RED_BASE,  RED_MID,  RED_HOT,  255,   0,   0 },
+  { "blue",   BLUE_BASE,   BLUE_MID,   BLUE_HOT,   0,   0,   255 },
+  { "red",    RED_BASE,    RED_MID,    RED_HOT,    255, 0,   0   },
+  { "green",  GREEN_BASE,  GREEN_MID,  GREEN_HOT,  0,   255, 0   },
+  { "lblue",  LBLUE_BASE,  LBLUE_MID,  LBLUE_HOT,  100, 180, 255 },
+  { "purple", PURPLE_BASE, PURPLE_MID, PURPLE_HOT, 150, 0,   255 },
 };
 
 // =====================================================================
@@ -351,6 +382,58 @@ void renderChannel(const Channel &ch, uint32_t t) {
 }
 
 // =====================================================================
+//  NETWORK — MQTT control
+// =====================================================================
+// The visor joins the hotspot and subscribes to two tiers:
+//   props      — broadcast commands. The kiosk publishes A/B/C/D here and each
+//                letter repaints the whole visor: animations unchanged, only the
+//                palettes shift. The middle small ring carries the accent.
+//   prop/visor — visor-only messages; hooked here for finer control later.
+
+WiFiClient wifiClient;
+PubSubClient mqtt(wifiClient);
+
+// Repaint every channel: the middle small ring takes the accent palette, all
+// others (large, top, bottom, breath) take the main palette.
+void setScheme(uint8_t mainPal, uint8_t accentPal) {
+  for (uint8_t c = 0; c < CHANNEL_COUNT; c++) {
+    kChannels[c].palette = (strcmp(kChannels[c].name, "middle") == 0) ? accentPal : mainPal;
+  }
+}
+
+// Visor modes — the kiosk's four buttons. PROTECTOR is the boot state and runs
+// whether or not the broker is reachable; MQTT messages switch between them.
+enum VisorMode : uint8_t { MODE_CONQUEROR = 0, MODE_PROTECTOR = 1, MODE_AEGIS = 2, MODE_CLEANSE = 3 };
+uint8_t currentMode = MODE_PROTECTOR;
+
+// One switch case per mode — the single place each mode's colours are defined.
+void applyMode() {
+  switch (currentMode) {
+    case MODE_CONQUEROR: setScheme(PAL_RED,    PAL_BLUE);  break;  // all red,    middle blue
+    case MODE_PROTECTOR: setScheme(PAL_BLUE,   PAL_RED);   break;  // all blue,   middle red
+    case MODE_AEGIS:     setScheme(PAL_GREEN,  PAL_LBLUE); break;  // all green,  middle light blue
+    case MODE_CLEANSE:   setScheme(PAL_PURPLE, PAL_RED);   break;  // all purple, middle red
+  }
+  Serial.printf("[mode] mode %u applied\n", currentMode);
+}
+
+void mqttCallback(char *topic, byte *payload, unsigned int length) {
+  if (length == 0) return;
+  if (strcmp(topic, TOPIC_PROPS) == 0) {
+    switch ((char)payload[0]) {           // single ASCII byte A/B/C/D
+      case 'A': currentMode = MODE_CONQUEROR; break;
+      case 'B': currentMode = MODE_PROTECTOR; break;
+      case 'C': currentMode = MODE_AEGIS;     break;
+      case 'D': currentMode = MODE_CLEANSE;   break;
+      default:  return;                    // unknown letter — hold the current mode
+    }
+    applyMode();
+  } else if (strcmp(topic, TOPIC_VISOR) == 0) {
+    Serial.printf("[visor] %.*s\n", length, (char *)payload);  // hook for finer control
+  }
+}
+
+// =====================================================================
 //  SETUP / LOOP
 // =====================================================================
 
@@ -421,12 +504,43 @@ void setup() {
                   : merges ? "  <-- WARNING: width >= slot length, groups merge into a solid ring"
                            : "");
   }
+  // --- boot state: PROTECTOR, live whether or not the broker answers ----
+  currentMode = MODE_PROTECTOR;
+  applyMode();
+
+  // --- network: join the hotspot, arm the MQTT client ------------------
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  mqtt.setCallback(mqttCallback);
+  mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  Serial.printf("  wifi        : %s (joining...)\n", WIFI_SSID);
+  Serial.printf("  mqtt        : %s:%u  topics '%s', '%s'\n",
+                MQTT_HOST, MQTT_PORT, TOPIC_PROPS, TOPIC_VISOR);
   Serial.println(F("  rendering."));
 }
 
 void loop() {
-  static uint32_t lastFrame = 0;
   const uint32_t now = millis();
+
+  // --- network maintenance (every pass, non-blocking retries) ----------
+  static uint32_t lastWifi = 0, lastMqtt = 0;
+  if (WiFi.status() != WL_CONNECTED) {
+    if (now - lastWifi >= WIFI_RETRY_MS) { WiFi.begin(WIFI_SSID, WIFI_PASS); lastWifi = now; }
+  }
+  if (WiFi.status() == WL_CONNECTED) {
+    if (mqtt.connected()) {
+      mqtt.loop();
+    } else if (now - lastMqtt >= MQTT_RETRY_MS) {
+      if (mqtt.connect(MQTT_CLIENT)) {
+        mqtt.subscribe(TOPIC_PROPS);
+        mqtt.subscribe(TOPIC_VISOR);
+      }
+      lastMqtt = now;
+    }
+  }
+
+  // --- frame rendering (time-gated) ------------------------------------
+  static uint32_t lastFrame = 0;
   if (now - lastFrame < FRAME_MS) return;
   lastFrame = now;
 

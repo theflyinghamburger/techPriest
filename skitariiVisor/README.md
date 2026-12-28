@@ -1,7 +1,9 @@
 # Skitarii visor — NeoPixel firmware
 
 ESP32 driver for one large NeoPixel ring, three small rings, and a separate
-breathing strip. Every ring is a spinning wheel; the middle ring runs red.
+breathing strip. Every ring is a spinning wheel. The visor joins the
+`Noosphere_512` hotspot over MQTT and switches colour modes on the kiosk's
+`A`/`B`/`C`/`D` commands; it boots in PROTECTOR (all blue, middle ring red).
 
 ## Wiring
 
@@ -51,8 +53,9 @@ Everything you need to change is in the `CONFIGURATION` block at the top of
 - `BREATH_FLOOR` — linear floor for the breathing strip, so it never reaches
   black. `0` lets it go fully dark. Gamma lifts this, so the visible resting
   glow is brighter than the number suggests; lower it for a dimmer rest state.
-- `BLUE_BASE` / `BLUE_MID` / `BLUE_HOT` and `RED_BASE` / `RED_MID` / `RED_HOT`
-  — palette intensities. Animations scale these; they are not written raw.
+- `BLUE_*`, `RED_*`, `GREEN_*`, `LBLUE_*`, `PURPLE_*` (each with `_BASE`,
+  `_MID`, `_HOT`) — palette intensities for the five hues. Animations scale
+  these; they are not written raw.
 - `LARGE_COMET_REACH` / `SMALL_COMET_REACH` — how many LEDs either side of a
   comet head stay lit, if a row is set back to `STYLE_COMET`. The lit block is
   `2*reach+1` LEDs wide. Ignored by the wheel.
@@ -72,7 +75,7 @@ and a `palette`:
 | Field | Meaning |
 | --- | --- |
 | `dir` | `+1` forward spin, `-1` reverse spin. Affects `STYLE_COMET` and `STYLE_WHEEL`. |
-| `palette` | `PAL_BLUE` or `PAL_RED`. Every style reads its hue from here. |
+| `palette` | One of `PAL_BLUE`, `PAL_RED`, `PAL_GREEN`, `PAL_LBLUE`, `PAL_PURPLE`. Every style reads its hue from here. |
 | `reach` | `STYLE_COMET` only — LEDs lit either side of a comet head. Block width is `2*reach+1`. |
 | `heads` | `STYLE_COMET` only — `1` single sweeping head, `2` opposed pair. |
 | `spokes` | `STYLE_WHEEL` only — number of lit groups per revolution. Must divide `count`. |
@@ -97,6 +100,31 @@ a hue means one row in `kPalettes[]` and one value in `PaletteId`.
 
 Wheel levels are **hard**: an LED inside a group is at full brightness, one
 outside it is dark, and nothing sits between.
+
+## MQTT control
+
+The visor joins the `Noosphere_512` hotspot (SSID and password hardcoded in the
+`CONFIGURATION` block) and connects to the broker at `192.168.50.1:1883` — the
+Pi's `uap0` address on the hotspot, same subnet, no NAT hop. It subscribes to
+two tiers and reconnects every 5 s:
+
+- `props` — broadcast. The armDisplay kiosk publishes a single ASCII byte
+  `A`/`B`/`C`/`D` here; each letter switches the visor's colour mode.
+- `prop/visor` — visor-only messages, hooked for finer control later.
+
+Boot mode is **PROTECTOR**, and the animation runs whether or not the broker is
+reachable. Once connected, incoming `props` messages switch modes:
+
+| Command | Mode | Rings | Middle small ring |
+| --- | --- | --- | --- |
+| `A` | CONQUEROR | all red | blue |
+| `B` | PROTECTOR | all blue | red |
+| `C` | AEGIS | all green | light-blue |
+| `D` | CLEANSE | all purple | red |
+
+The animations themselves never change — only the palette assignment shifts,
+with the middle small ring as the accent. One `switch` case per mode lives in
+`applyMode()`.
 
 ## Spinning wheel
 
@@ -163,7 +191,10 @@ no dark LEDs, no readable comet.
 `sim/render.sh` compiles this exact sketch against host stubs, drives a fake
 `millis()`, and writes `visor_preview.mp4` plus an annotated still. Change the
 config block or the channel table and re-run; the render follows the firmware,
-not a copy of it.
+not a copy of it. The stubs cover `Arduino.h`, `Adafruit_NeoPixel.h`, `WiFi.h`
+and `PubSubClient.h` (plus a `byte` typedef), so the harness builds against the
+MQTT-enabled sketch; `WiFi.status()` reports disconnected, so the render shows
+the boot mode and never pretends to hold a broker session.
 
 ```sh
 ./sim/render.sh                      # needs g++, ffmpeg, Pillow
