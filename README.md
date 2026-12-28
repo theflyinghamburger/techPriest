@@ -67,3 +67,10 @@ Four LED patterns driven by `gCurrentPatternNumber`:
 - Main loop frame rate is `1000 / FRAMES_PER_SECOND` ≈ 8ms (~120 fps), not 1 Hz
 - `breathBrightness` in `idle()` clamps at 100–254, not the full 0–255 range
 - `SecurityCallback::onPassKeyRequest()` returns `PASSKEY` (123456); the static passkey is also registered via `esp_ble_gap_set_security_param`
+
+## License
+
+[Beerware](LICENSE), except these third-party files, which keep their own licenses:
+
+- `legacy_code/servoSkull/debug.cfg` — GPL-2.0-or-later
+- `legacy_code/servoSkull/esp32.svd` — Apache-2.0, Espressif Systems
