@@ -84,3 +84,4 @@ Four LED patterns driven by `gCurrentPatternNumber`:
 
 - `legacy_code/servoSkull/debug.cfg` — GPL-2.0-or-later
 - `legacy_code/servoSkull/esp32.svd` — Apache-2.0, Espressif Systems
+- `armDisplay-rs/assets/LiberationMono-Bold.ttf` — [SIL Open Font License 1.1](https://openfontlicense.org), Google and Red Hat
