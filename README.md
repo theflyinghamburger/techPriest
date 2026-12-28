@@ -12,7 +12,7 @@ Firmware repo for a Tech Priest cosplay prop set. Each prop has its own microcon
 | flamer | `flamer/` | ESP32 DevKit V1 | PlatformIO | Smoke flamer, LEDs, BLE command + auto-shutoff |
 | armDisplay | `armDisplay/` | Raspberry Pi Zero 2 W | Python | Touchscreen display (legacy Python) |
 | armDisplay-rs | `armDisplay-rs/` | Raspberry Pi Zero 2 W | Rust / cargo | Touchscreen kiosk rewrite — DRM/KMS display, touch, publishes button codes to `props` |
-| skitariiVisor | `skitariiVisor/` | ESP32 (any variant) | Arduino CLI | Skitarii visor: 1 large + 3 small NeoPixel rings, breathing strip, spinning-wheel animations, MQTT colour modes |
+| skitariiVisor | `skitariiVisor/` | ESP32 (any variant) | Arduino CLI | Skitarii visor: 40-LED NeoPixel breathing strip, MQTT colour modes; 1 large + 3 small spinning-wheel rings currently disabled |
 
 Original Arduino IDE `.ino` files preserved in `legacy_code/`.
 

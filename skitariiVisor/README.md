@@ -1,11 +1,21 @@
 # Skitarii visor — NeoPixel firmware
 
-ESP32 driver for one large NeoPixel ring, three small rings, and a separate
-breathing strip. Every ring is a spinning wheel. The visor joins the
-`Noosphere_512` hotspot over MQTT and switches colour modes on the kiosk's
-`A`/`B`/`C`/`D` commands; it boots in PROTECTOR (all blue, middle ring red).
+ESP32 driver for a 40-LED NeoPixel breathing strip, with support for a chain of
+one large and three small rings. The visor joins the `Noosphere_512` hotspot
+over MQTT and switches colour modes on the kiosk's `A`/`B`/`C`/`D` commands; it
+boots in PROTECTOR (blue).
+
+> **The rings are currently disabled.** Only the strip on GPIO5 runs; the ring
+> code on GPIO4 is commented out in the sketch. Sections marked *(rings)* apply
+> only once they are [restored](#restoring-the-rings).
 
 ## Wiring
+
+```
+ESP32 GPIO5 (PIN_BREATH) ──DIN──> breathing strip (40 LEDs)
+```
+
+### Ring chain *(rings)*
 
 Data leaves the controller and hits the **large** ring first:
 
@@ -28,14 +38,29 @@ default) or the breathing strip daisy-chained after the bottom ring
 
 | Item | Value |
 | --- | --- |
-| LED supply | 5 V, 2 A minimum for the 48-px default config |
+| LED supply | 5 V, 2 A minimum for the 40-px strip |
 | Ground | LED supply ground **must** be common with the ESP32 ground |
 | Capacitor | 1000 µF across 5 V and GND, at the strip's data-in |
 | Injection | feed 5 V at both ends of a long chain to avoid dimming at the tail |
 | Data level | ESP32 is 3.3 V. A 74AHCT1G125 level shifter is the clean fix; a 300–500 Ω series resistor on the data line is the common field expedient |
 
-Current at the shipped defaults: 48 px × (140/255) × ~20 mA ≈ **0.53 A** for
-single-hue content. The 2 A supply is headroom for white if you ever add it.
+Peak LED current at the shipped defaults: 40 px × (140/255) × ~20 mA ≈ **0.44 A**
+for red, green or blue, and at most twice that (0.88 A) for purple, which lights
+two colours per LED. The ESP32 is extra. Restoring the rings adds another 40 px,
+so work it out again first.
+
+## Restoring the rings
+
+Search `skitariiVisor.ino` for `D4` and, in every block it marks:
+
+1. Uncomment the four ring rows in `kChannels[]`, and set the `breath` row's
+   `start` back to `RING_TOTAL`.
+2. Uncomment the `rings` controller, its setup in `setup()`, `rings.show()` in
+   `flushLeds()`, and the boot prints.
+3. In `putLed()`, uncomment the ring routing and delete the single active line
+   that replaced it.
+
+The preview simulator adapts by itself.
 
 ## Configuration
 
@@ -48,7 +73,8 @@ Everything you need to change is in the `CONFIGURATION` block at the top of
 - `PIN_RINGS`, `PIN_BREATH` — any free GPIO. Avoid 6–11 (flash) and 34–39
   (input-only, no internal pull-ups).
 - `BREATH_ON_RING_CHAIN` — `true` puts the breathing strip on the same data
-  line behind the bottom ring.
+  line behind the bottom ring. Leave it `false` while the rings are disabled, or
+  the strip stays dark.
 - `MAX_BRIGHTNESS` — 0–255 cap. Lower it if the supply sags.
 - `BREATH_FLOOR` — linear floor for the breathing strip, so it never reaches
   black. `0` lets it go fully dark. Gamma lifts this, so the visible resting
@@ -62,7 +88,7 @@ Everything you need to change is in the `CONFIGURATION` block at the top of
 - `LARGE_WHEEL_SPOKES` / `LARGE_WHEEL_WIDTH` and `SMALL_WHEEL_SPOKES` /
   `SMALL_WHEEL_WIDTH` — spinning-wheel group geometry: how many lit groups per
   revolution, and how many LEDs wide each group is. See
-  [Spinning wheel](#spinning-wheel).
+  [Spinning wheel](#spinning-wheel-rings).
 - `WHEEL_STEP_MS` — wheel tempo, milliseconds per LED step.
 - `COMET_PERIOD_MS`, `CHASE_STEP_MS`, `BREATH_PERIOD_MS`, `GLOW_PERIOD_MS`,
   `LENS_SCAN_MS`, `LENS_LOCK_MS` — tempo.
@@ -92,10 +118,10 @@ a hue means one row in `kPalettes[]` and one value in `PaletteId`.
 
 | Channel | Style | `dir` | `palette` | `spokes` × `width` | Behaviour |
 | --- | --- | --- | --- | --- | --- |
-| `large` | `STYLE_WHEEL` | `+1` | blue | 2 × 3 | Two groups of 3 lit LEDs (6 of 16), stepping forward — one lap in 1.6 s |
-| `top` | `STYLE_WHEEL` | `-1` | blue | 2 × 2 | Two groups of 2 lit LEDs (4 of 8), stepping **backwards** |
-| `middle` | `STYLE_WHEEL` | `+1` | **red** | 2 × 2 | Two groups of 2 lit LEDs, stepping forward, in red |
-| `bottom` | `STYLE_WHEEL` | `-1` | blue | 2 × 2 | Two groups of 2 lit LEDs, stepping backwards |
+| `large` *(rings)* | `STYLE_WHEEL` | `+1` | blue | 2 × 3 | Two groups of 3 lit LEDs (6 of 16), stepping forward — one lap in 1.6 s |
+| `top` *(rings)* | `STYLE_WHEEL` | `-1` | blue | 2 × 2 | Two groups of 2 lit LEDs (4 of 8), stepping **backwards** |
+| `middle` *(rings)* | `STYLE_WHEEL` | `+1` | **red** | 2 × 2 | Two groups of 2 lit LEDs, stepping forward, in red |
+| `bottom` *(rings)* | `STYLE_WHEEL` | `-1` | blue | 2 × 2 | Two groups of 2 lit LEDs, stepping backwards |
 | `breath` | `STYLE_BREATH` | — | blue | — | Whole strip fades up and back down on a 2.8 s sine ease, over `BREATH_FLOOR` so it never goes dark |
 
 Wheel levels are **hard**: an LED inside a group is at full brightness, one
@@ -115,7 +141,7 @@ two tiers and reconnects every 5 s:
 Boot mode is **PROTECTOR**, and the animation runs whether or not the broker is
 reachable. Once connected, incoming `props` messages switch modes:
 
-| Command | Mode | Rings | Middle small ring |
+| Command | Mode | Strip and rings | Middle small ring *(rings)* |
 | --- | --- | --- | --- |
 | `A` | CONQUEROR | all red | blue |
 | `B` | PROTECTOR | all blue | red |
@@ -123,10 +149,11 @@ reachable. Once connected, incoming `props` messages switch modes:
 | `D` | CLEANSE | all purple | red |
 
 The animations themselves never change — only the palette assignment shifts,
-with the middle small ring as the accent. One `switch` case per mode lives in
+with the middle small ring as the accent. With the rings disabled the accent is
+not visible, and the whole strip shows the mode's main colour. One `switch` case per mode lives in
 `applyMode()`.
 
-## Spinning wheel
+## Spinning wheel *(rings)*
 
 Ported from [`spinningWheelsLED()`](https://github.com/theflyinghamburger/techPriest/blob/main/LEDGoggles/src/LEDGoggles.cpp)
 in the techPriest LEDGoggles sketch. Its comb is:
@@ -191,7 +218,8 @@ no dark LEDs, no readable comet.
 `sim/render.sh` compiles this exact sketch against host stubs, drives a fake
 `millis()`, and writes `visor_preview.mp4` plus an annotated still. Change the
 config block or the channel table and re-run; the render follows the firmware,
-not a copy of it. The stubs cover `Arduino.h`, `Adafruit_NeoPixel.h`, `WiFi.h`
+not a copy of it. Only channels in the table are drawn, so it works with the
+rings disabled or restored. The stubs cover `Arduino.h`, `Adafruit_NeoPixel.h`, `WiFi.h`
 and `PubSubClient.h` (plus a `byte` typedef), so the harness builds against the
 MQTT-enabled sketch; `WiFi.status()` reports disconnected, so the render shows
 the boot mode and never pretends to hold a broker session.

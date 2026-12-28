@@ -8,7 +8,8 @@
 //
 // Layout is schematic, not a photogrammetric trace of the visor: one large ring
 // upper-left, the three small rings in a triangle upper-right, breathing strip
-// as a bar along the bottom.
+// as a bar along the bottom. Only channels in the sketch's table are drawn, so
+// the same renderer works with the D4 ring chain disabled or restored.
 
 #include <Arduino.h>
 #include <Adafruit_NeoPixel.h>
@@ -36,14 +37,15 @@ struct Geo {
   int    core, glow;       // LED dot radius, glow radius (px)
   bool   bar;              // true = straight run, not a ring
   double x0, x1, y;        // bar extents
+  int    lx, ly;           // label position in the annotated still
 };
 
 static const Geo kGeo[] = {
-  { "large",  258.0, 238.0, 152.0, 14, 56, false,   0.0,   0.0,   0.0 },
-  { "middle", 600.0, 230.0,  58.0, 10, 36, false,   0.0,   0.0,   0.0 },
-  { "top",    740.0, 130.0,  58.0, 10, 36, false,   0.0,   0.0,   0.0 },
-  { "bottom", 740.0, 330.0,  58.0, 10, 36, false,   0.0,   0.0,   0.0 },
-  { "breath",   0.0,   0.0,   0.0,  10, 36, true, 250.0, 650.0, 524.0 },
+  { "large",  258.0, 238.0, 152.0, 14, 56, false,   0.0,   0.0,   0.0, 108, 424 },
+  { "middle", 600.0, 230.0,  58.0, 10, 36, false,   0.0,   0.0,   0.0, 540, 325 },
+  { "top",    740.0, 130.0,  58.0, 10, 36, false,   0.0,   0.0,   0.0, 712, 18 },
+  { "bottom", 740.0, 330.0,  58.0, 10, 36, false,   0.0,   0.0,   0.0, 706, 422 },
+  { "breath",   0.0,   0.0,   0.0,  7, 24, true,   60.0, 840.0, 524.0, 60, 556 },
 };
 
 static const Geo *geoFor(const Channel &ch) {
@@ -52,16 +54,15 @@ static const Geo *geoFor(const Channel &ch) {
   return nullptr;
 }
 
-// Read a pixel through the same routing putLed() wrote it with.
+// Read a pixel through the same routing putLed() wrote it with. With the ring
+// chain disabled the strip is the sole controller and indices start at 0.
 static uint32_t colorAt(const Channel &ch, uint16_t i) {
   const uint32_t idx = (uint32_t)ch.start + i;
-  if (!BREATH_ON_RING_CHAIN && idx >= RING_TOTAL) {
-    const std::vector<uint32_t> &v = breath.shown();
-    const uint32_t j = idx - RING_TOTAL;
-    return j < v.size() ? v[j] : 0u;
-  }
-  const std::vector<uint32_t> &v = rings.shown();
-  return idx < v.size() ? v[idx] : 0u;
+  const Adafruit_NeoPixel *ringCtl = Adafruit_NeoPixel::onPin(PIN_RINGS);
+  const bool onStrip = !ringCtl || (!BREATH_ON_RING_CHAIN && idx >= RING_TOTAL);
+  const Adafruit_NeoPixel *ctl = onStrip ? Adafruit_NeoPixel::onPin(PIN_BREATH) : ringCtl;
+  const uint32_t j = (onStrip && ringCtl) ? idx - RING_TOTAL : idx;
+  return (ctl && j < ctl->numPixels()) ? ctl->shown()[j] : 0u;
 }
 
 static void layout(const Channel &ch, std::vector<double> &xs,
@@ -151,7 +152,10 @@ static std::vector<float> buildFrame() {
   }
 
   // Aperture rims, so the geometry reads as the visor it lives in.
-  for (const Geo &g : kGeo) {
+  for (uint8_t c = 0; c < CHANNEL_COUNT; c++) {
+    const Geo *gp = geoFor(kChannels[c]);
+    if (!gp) continue;
+    const Geo &g = *gp;
     if (g.bar) addBarOutline(fb, g.x0, g.x1, g.y, 16, 30.0f);
     else       addRingOutline(fb, g.cx, g.cy, g.rad + g.core + 9.0, 2, 30.0f);
   }
@@ -218,8 +222,18 @@ int main(int argc, char **argv) {
     return 0;
   }
 
+  // One "NAME x y palette count" line per drawn channel, for the still's labels.
+  if (argc > 1 && strcmp(argv[1], "--labels") == 0) {
+    for (uint8_t c = 0; c < CHANNEL_COUNT; c++) {
+      const Channel &ch = kChannels[c];
+      if (const Geo *g = geoFor(ch))
+        printf("%s %d %d %s %u\n", ch.name, g->lx, g->ly, kPalettes[ch.palette].name, (unsigned)ch.count);
+    }
+    return 0;
+  }
+
   const int fps = 25;
-  const int frames = fps * 10;          // 10 s covers ~2.8 breath cycles
+  const int frames = fps * 10;          // 10 s covers ~3.6 breath cycles
   for (int f = 0; f < frames; f++) {
     g_host_millis += (uint32_t)(1000 / fps);
     loop();

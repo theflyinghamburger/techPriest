@@ -34,7 +34,8 @@ echo "wrote $SKETCH/visor_preview.mp4"
 
 "$BIN" --still 2100 > "$SKETCH/.frame.ppm" 2>/dev/null
 
-python3 - "$SKETCH/.frame.ppm" "$SKETCH/visor_preview_annotated.png" <<'PY'
+LABELS=$("$BIN" --labels 2>/dev/null)
+python3 - "$SKETCH/.frame.ppm" "$SKETCH/visor_preview_annotated.png" "$LABELS" <<'PY'
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
@@ -47,23 +48,18 @@ try:
 except Exception:
     big = small = ImageFont.load_default()
 
-BLUE = (90, 190, 255)
-RED = (255, 110, 110)
-labels = [
-    ((108, 424), "LARGE", BLUE),
-    ((712, 18),  "TOP", BLUE),
-    ((540, 325), "MIDDLE", RED),
-    ((706, 422), "BOTTOM", BLUE),
-    ((352, 566), "BREATH", BLUE),
-]
-for (x, y), txt, col in labels:
+COLOURS = {
+    "blue": (90, 190, 255), "red": (255, 110, 110), "green": (110, 255, 130),
+    "lblue": (170, 215, 255), "purple": (200, 130, 255),
+}
+for line in sys.argv[3].splitlines():
+    name, x, y, pal, count = line.split()
+    x, y, txt = int(x), int(y), f"{name.upper()} ({count} px)"
     d.text((x + 1, y + 1), txt, font=big, fill=(0, 0, 0))
-    d.text((x, y), txt, font=big, fill=col)
+    d.text((x, y), txt, font=big, fill=COLOURS.get(pal, (200, 200, 200)))
 
 d.text((24, 18), "Skitarii visor preview - firmware rendered off-target (t=2100 ms)",
        font=small, fill=(150, 160, 180))
-d.text((24, 40), "spinning wheels: large 2 groups x 3 LEDs, small 2 x 2 | middle red, left of the trio",
-       font=small, fill=(120, 130, 150))
 im.save(dst)
 print("wrote", dst)
 PY

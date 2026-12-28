@@ -18,7 +18,18 @@
 class Adafruit_NeoPixel {
 public:
   Adafruit_NeoPixel(uint16_t n, uint8_t pin, uint8_t type = 0)
-      : n_(n), pin_(pin), type_(type), buf_(n, 0), shown_(n, 0) {}
+      : n_(n), pin_(pin), type_(type), buf_(n, 0), shown_(n, 0) {
+    registry().push_back(this);
+  }
+  Adafruit_NeoPixel(const Adafruit_NeoPixel &) = delete;
+  Adafruit_NeoPixel &operator=(const Adafruit_NeoPixel &) = delete;
+
+  // Host-only: the controller the sketch created on `pin`, or nullptr. Lets the
+  // renderer cope with a controller that is commented out of the sketch.
+  static const Adafruit_NeoPixel *onPin(uint8_t pin) {
+    for (const Adafruit_NeoPixel *p : registry()) if (p->pin_ == pin) return p;
+    return nullptr;
+  }
 
   uint16_t numPixels() const { return n_; }
   uint8_t  getPin() const { return pin_; }
@@ -51,6 +62,10 @@ public:
   bool begun() const { return begun_; }
 
 private:
+  static std::vector<const Adafruit_NeoPixel *> &registry() {
+    static std::vector<const Adafruit_NeoPixel *> r;
+    return r;
+  }
   uint16_t n_;
   uint8_t  pin_;
   uint8_t  type_;

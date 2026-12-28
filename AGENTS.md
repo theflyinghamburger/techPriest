@@ -12,7 +12,7 @@ Firmware repo for a Tech Priest cosplay prop set. Each prop has its own microcon
 | flamer | `flamer/` | ESP32 DevKit V1 | PlatformIO | Smoke flamer, LEDs, BLE command + auto-shutoff |
 | armDisplay | `armDisplay/` | Raspberry Pi Zero 2 W | Python | Touchscreen display (legacy Python) |
 | armDisplay-rs | `armDisplay-rs/` | Raspberry Pi Zero 2 W | Rust / cargo | Touchscreen kiosk rewrite — DRM/KMS display, touch, publishes button codes to `props` |
-| skitariiVisor | `skitariiVisor/` | ESP32 (any variant) | Arduino CLI | Skitarii visor: 1 large + 3 small NeoPixel rings, breathing strip, spinning-wheel animations, MQTT colour modes |
+| skitariiVisor | `skitariiVisor/` | ESP32 (any variant) | Arduino CLI | Skitarii visor: 40-LED NeoPixel breathing strip, MQTT colour modes; 1 large + 3 small spinning-wheel rings currently disabled |
 
 Original Arduino IDE `.ino` files preserved in `legacy_code/`.
 
@@ -116,7 +116,7 @@ Five states driven by `gState`:
 ## skitariiVisor
 - **Layout**: `skitariiVisor/skitariiVisor.ino` plus `skitariiVisor/sim/` (host render harness). The sketch file is named to match its folder, as Arduino tooling requires
 - **Build**: Arduino CLI, not PlatformIO. `arduino-cli compile --fqbn esp32:esp32:esp32 --warnings all skitariiVisor` run from the repo root
-- **Hardware**: one 16-px large ring and three 8-px small rings chained large → top → middle → bottom on GPIO4, plus an 8-px breathing strip on GPIO5
+- **Hardware**: a 40-px breathing strip on GPIO5, currently the only output. The ring chain on GPIO4 (one 16-px large ring, then 8-px top → middle → bottom) is commented out; search the sketch for `D4` to restore it, and see `skitariiVisor/README.md`
 - **Animations**: `STYLE_WHEEL` (spinning wheel), `STYLE_COMET`, `STYLE_CHASE`, `STYLE_LENS`, `STYLE_BREATH`, chosen per channel in the `kChannels[]` table
 - **Geometry is declarative**: spin direction, hue, group count (`spokes`) and group width (`width`) are fields on each `kChannels[]` row, never code inside a frame function
 - **Preview without hardware**: `skitariiVisor/sim/render.sh` compiles the real sketch against stub Arduino/NeoPixel headers, drives a fake `millis()` and writes `visor_preview.mp4` plus an annotated still. Needs g++, ffmpeg and Pillow; the binary and both artifacts are gitignored
