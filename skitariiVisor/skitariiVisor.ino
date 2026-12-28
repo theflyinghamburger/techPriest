@@ -38,9 +38,11 @@
 // =====================================================================
 
 // --- Ring geometry --------------------------------------------------
+// D4 ring chain is currently DISABLED (commented out below) — only the D5
+// strip runs. Search for "D4" to find every block and restore the rings.
 constexpr uint16_t LARGE_LEDS  = 16;   // pixels on the large ring
 constexpr uint16_t SMALL_LEDS  = 8;    // pixels on EACH small ring
-constexpr uint16_t BREATH_LEDS = 8;    // pixels on the breathing strip
+constexpr uint16_t BREATH_LEDS = 40;   // pixels on the breathing strip (D5 — now the only output)
 
 // --- Pins -----------------------------------------------------------
 constexpr uint8_t PIN_RINGS  = 4;      // GPIO -> DIN of the LARGE ring (first in chain)
@@ -163,12 +165,14 @@ constexpr uint16_t BUFFER_SIZE = RING_TOTAL + (BREATH_ON_RING_CHAIN ? BREATH_LED
 // All four rings are spinning wheels. Top and bottom turn against the large
 // ring; the middle ring turns with it, in red. `reach` and `heads` are ignored
 // by the wheel and kept populated so a row can flip back to STYLE_COMET.
+// D4 ring channels DISABLED — uncomment to restore, and set the breath row's
+// start back to RING_TOTAL when the ring chain returns.
 Channel kChannels[] = {
-  { "large",  0,                           LARGE_LEDS,  STYLE_WHEEL,  0, +1, PAL_BLUE, LARGE_COMET_REACH, 1, LARGE_WHEEL_SPOKES, LARGE_WHEEL_WIDTH },
-  { "top",    LARGE_LEDS,                  SMALL_LEDS,  STYLE_WHEEL,  0, -1, PAL_BLUE, SMALL_COMET_REACH, 1, SMALL_WHEEL_SPOKES, SMALL_WHEEL_WIDTH },
-  { "middle", LARGE_LEDS + SMALL_LEDS,     SMALL_LEDS,  STYLE_WHEEL,  0, +1, PAL_RED,  SMALL_COMET_REACH, 1, SMALL_WHEEL_SPOKES, SMALL_WHEEL_WIDTH },
-  { "bottom", LARGE_LEDS + 2 * SMALL_LEDS, SMALL_LEDS,  STYLE_WHEEL,  0, -1, PAL_BLUE, SMALL_COMET_REACH, 1, SMALL_WHEEL_SPOKES, SMALL_WHEEL_WIDTH },
-  { "breath", RING_TOTAL,                  BREATH_LEDS, STYLE_BREATH, 0, +1, PAL_BLUE, 0,                  1, 0, 0 },
+  // { "large",  0,                           LARGE_LEDS,  STYLE_WHEEL,  0, +1, PAL_BLUE, LARGE_COMET_REACH, 1, LARGE_WHEEL_SPOKES, LARGE_WHEEL_WIDTH },
+  // { "top",    LARGE_LEDS,                  SMALL_LEDS,  STYLE_WHEEL,  0, -1, PAL_BLUE, SMALL_COMET_REACH, 1, SMALL_WHEEL_SPOKES, SMALL_WHEEL_WIDTH },
+  // { "middle", LARGE_LEDS + SMALL_LEDS,     SMALL_LEDS,  STYLE_WHEEL,  0, +1, PAL_RED,  SMALL_COMET_REACH, 1, SMALL_WHEEL_SPOKES, SMALL_WHEEL_WIDTH },
+  // { "bottom", LARGE_LEDS + 2 * SMALL_LEDS, SMALL_LEDS,  STYLE_WHEEL,  0, -1, PAL_BLUE, SMALL_COMET_REACH, 1, SMALL_WHEEL_SPOKES, SMALL_WHEEL_WIDTH },
+  { "breath", 0,                             BREATH_LEDS, STYLE_BREATH, 0, +1, PAL_BLUE, 0,                  1, 0, 0 },  // start 0: sole controller (was RING_TOTAL while D4 active)
 };
 
 constexpr uint8_t CHANNEL_COUNT = sizeof(kChannels) / sizeof(kChannels[0]);
@@ -177,7 +181,7 @@ constexpr uint8_t CHANNEL_COUNT = sizeof(kChannels) / sizeof(kChannels[0]);
 //  CONTROLLERS
 // =====================================================================
 
-Adafruit_NeoPixel rings(BUFFER_SIZE, PIN_RINGS, NEO_GRB + NEO_KHZ800);
+// Adafruit_NeoPixel rings(BUFFER_SIZE, PIN_RINGS, NEO_GRB + NEO_KHZ800);  // D4 ring chain DISABLED
 Adafruit_NeoPixel breath(BREATH_LEDS, PIN_BREATH, NEO_GRB + NEO_KHZ800);
 
 // Precomputed gamma table so fades read as smooth to the eye.
@@ -187,12 +191,14 @@ inline uint8_t gamma(uint8_t v) { return gtable[v]; }
 
 // Route one pixel to whichever controller owns its index.
 inline void putLed(uint16_t idx, uint8_t r, uint8_t g, uint8_t b) {
-  if (BREATH_ON_RING_CHAIN) {
-    if (idx < rings.numPixels()) rings.setPixelColor(idx, r, g, b);
-    return;
-  }
-  if (idx < RING_TOTAL) rings.setPixelColor(idx, r, g, b);
-  else if (idx - RING_TOTAL < breath.numPixels()) breath.setPixelColor(idx - RING_TOTAL, r, g, b);
+  // D4 ring routing DISABLED — restore together with the rings controller:
+  // if (BREATH_ON_RING_CHAIN) {
+  //   if (idx < rings.numPixels()) rings.setPixelColor(idx, r, g, b);
+  //   return;
+  // }
+  // if (idx < RING_TOTAL) rings.setPixelColor(idx, r, g, b);
+  // else if (idx - RING_TOTAL < breath.numPixels()) breath.setPixelColor(idx - RING_TOTAL, r, g, b);
+  if (idx < breath.numPixels()) breath.setPixelColor(idx, r, g, b);
 }
 
 // Write one animation intensity (0..1) through gamma into a palette's hue.
@@ -206,7 +212,7 @@ inline void putHue(uint16_t idx, const Palette &pal, float v) {
 }
 
 inline void flushLeds() {
-  rings.show();
+  // rings.show();  // D4 ring chain DISABLED
   if (!BREATH_ON_RING_CHAIN) breath.show();
 }
 
@@ -442,10 +448,11 @@ void setup() {
     gtable[i] = (uint8_t)(255.0f * powf((float)i / 255.0f, 1.0f / GAMMA) + 0.5f);
   }
 
-  rings.begin();
-  rings.setBrightness(MAX_BRIGHTNESS);
-  rings.clear();
-  rings.show();
+  // D4 ring chain DISABLED:
+  // rings.begin();
+  // rings.setBrightness(MAX_BRIGHTNESS);
+  // rings.clear();
+  // rings.show();
 
   if (!BREATH_ON_RING_CHAIN) {
     breath.begin();
@@ -458,16 +465,16 @@ void setup() {
   delay(200);
   Serial.println();
   Serial.println(F("Skitarii visor — NeoPixel driver"));
-  Serial.printf("  chain buffer : %u px on GPIO%d%s",
-                rings.numPixels(), PIN_RINGS,
-                BREATH_ON_RING_CHAIN ? " (breath daisy-chained)" : "");
-  if (!BREATH_ON_RING_CHAIN) Serial.printf("\n  breath strip : %u px on GPIO%d", breath.numPixels(), PIN_BREATH);
+  // Serial.printf("  chain buffer : %u px on GPIO%d%s",   // D4 ring chain DISABLED
+  //               rings.numPixels(), PIN_RINGS,
+  //               BREATH_ON_RING_CHAIN ? " (breath daisy-chained)" : "");
+  Serial.printf("  breath strip : %u px on GPIO%d", breath.numPixels(), PIN_BREATH);
   Serial.printf("\n  brightness   : %u/255, gamma %.1f, frame %u ms\n",
                 MAX_BRIGHTNESS, (double)GAMMA, FRAME_MS);
   Serial.printf("  breath       : %u ms period, floor %.2f\n",
                 (unsigned)BREATH_PERIOD_MS, (double)BREATH_FLOOR);
-  Serial.printf("  wheel        : %u ms per LED step, %u ms per lap on the large ring\n",
-                (unsigned)WHEEL_STEP_MS, (unsigned)(LARGE_LEDS * WHEEL_STEP_MS));
+  // Serial.printf("  wheel        : %u ms per LED step, %u ms per lap on the large ring\n",  // D4 ring chain DISABLED
+  //               (unsigned)WHEEL_STEP_MS, (unsigned)(LARGE_LEDS * WHEEL_STEP_MS));
 
   for (uint8_t c = 0; c < CHANNEL_COUNT; c++) {
     const Channel &ch = kChannels[c];
